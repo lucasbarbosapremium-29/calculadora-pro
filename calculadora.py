@@ -307,6 +307,7 @@ s = st.session_state
 PAGES = ["Calculadora básica", "Calculadora científica", "Calculadora financeira",
          "Calculadora logística", "Conversor de unidades", "Histórico", "Como usar"]
 with st.sidebar:
+    st.image("logo.png", width=120)
     st.title("🧮 MultiTools")
     st.caption("Lucas Barbosa • Versão 4.0")
     page = st.radio("Ferramentas", PAGES)
