@@ -305,13 +305,21 @@ s = st.session_state
 PAGES = ["Calculadora básica", "Calculadora científica", "Calculadora financeira",
          "Calculadora logística", "Conversor de unidades", "Histórico", "Como usar"]
 with st.sidebar:
-    st.image("logo.png", width=120)
+    
+
+    esquerda, centro, direita = st.columns([1, 4, 1])
+    with centro:
+        st.image("logo.png", width=180)
 
     page = st.radio("Ferramentas", PAGES)
     theme = st.radio("Aparência", ["Escuro", "Claro"])
     st.divider()
     st.caption("Números no padrão brasileiro • PT-BR")
     st.caption("Histórico e memória disponíveis durante a sessão.")
+
+
+    
+   
 
 dark = theme == "Escuro"
 background, text, panel, border, accent = (
