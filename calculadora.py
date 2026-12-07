@@ -259,9 +259,7 @@ def abc(rows):
     return [("Valor total de consumo",money(total)),("Produtos",br(len(data),0))], data
 
 
-"""Calculadora Pro 4.0 — MultiTools | Lucas Barbosa.
-Execute: python -m streamlit run calculadora.py
-"""
+
 import csv
 import html
 import io
