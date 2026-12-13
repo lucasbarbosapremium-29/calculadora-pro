@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="pt-BR" class="dark">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light;--bg:#fff;--fg:#13243b;--muted:#52647a;--border:#d8e0ea;--input:#f5f8fc;--accent:#075985;--action:#0369a1;--op:#dbeafe;--opfg:#164e63;--danger:#b91c1c}
+:root.dark{color-scheme:dark;--bg:#142238;--fg:#eef5ff;--muted:#a9bad0;--border:#334963;--input:#0c192c;--accent:#7dd3fc;--action:#0369a1;--op:#223e60;--opfg:#dbeafe;--danger:#fca5a5}
+*{box-sizing:border-box}body{margin:0;padding:3px 0 6px;color:var(--fg);font:15px system-ui,-apple-system,"Segoe UI",sans-serif}button,input{font:inherit}
+.panel{background:var(--bg);border:1px solid var(--border);border-radius:18px;padding:18px;display:grid;gap:14px}h2,p{margin:0}h2{font-size:18px;letter-spacing:-.02em}.hint{font-size:13px;color:var(--muted);line-height:1.45}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.field{display:grid;gap:6px;min-width:0}label{font-weight:600;font-size:13px}
+input{width:100%;min-width:0;border:1px solid var(--border);background:var(--input);color:var(--fg);border-radius:10px;padding:12px;outline:none;min-height:46px;font-variant-numeric:tabular-nums}input::placeholder{color:var(--muted);opacity:.8}input:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}button{cursor:pointer;border:1px solid var(--border);background:var(--input);color:var(--fg);border-radius:10px;min-height:45px;font-weight:650}button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}button:active{transform:translateY(1px)}button.primary{background:var(--action);color:white;border-color:var(--action);min-height:48px}button.operator{background:var(--op);color:var(--opfg)}button.clear{color:var(--danger)}button:disabled{opacity:.6;cursor:wait}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions button{flex:1;min-width:100px}.keys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.keys button{font-size:19px;min-height:51px}.keys.memory button{font-size:13px;min-height:35px}.keys.science button{font-size:16px;min-height:40px}.display{display:grid;gap:7px;padding:14px;border:1px solid var(--border);background:var(--input);border-radius:14px}.display input{text-align:right;font-size:clamp(22px,5vw,34px);font-weight:650;color:var(--accent);padding:10px 0;background:transparent;border:0;border-radius:4px}.previous{min-height:20px;text-align:right;color:var(--muted);font-size:13px;overflow-wrap:anywhere}.abc-row{display:grid;grid-template-columns:1.4fr 1fr 1fr 38px;gap:8px;align-items:end}.abc-row button{color:var(--danger);padding:0}.status{color:var(--danger);font-size:13px;min-height:0;overflow-wrap:anywhere}.status:empty{display:none}
+@media(max-width:480px){.panel{padding:12px;gap:12px}.fields{grid-template-columns:1fr}.abc-row{grid-template-columns:1fr 1fr 38px}.abc-row .field:first-child{grid-column:1/-1}.keys{gap:6px}.keys button{min-height:47px}}
+html{background:var(--bg)}body{max-width:550px;margin:auto;padding:14px}header{display:flex;align-items:center;justify-content:space-between;margin:4px 0 16px}h1{font-size:21px;margin:0}small{color:var(--accent)}select{background:var(--input);color:var(--fg);font:inherit;padding:12px;border:1px solid var(--border);border-radius:12px;width:100%;margin-bottom:10px}button{touch-action:manipulation}.status,#history{white-space:pre-wrap;line-height:1.7;color:var(--accent);font-size:16px;overflow-wrap:anywhere}details{padding:16px 6px}summary{cursor:pointer}.field:has(.pad){grid-column:1/-1}.pad{margin:8px 0}.keys button{min-width:0;padding:2px}.pad button{font-size:15px}</style><title>Calculadora Pro</title><meta name="theme-color" content="#142238"></head>
+<body><header><h1>Calculadora Pro</h1><small id="state">Arquivo offline</small></header><select id="menu" aria-label="Ferramenta"></select><main id="app" class="panel" aria-label="Calculadora"></main><details><summary>Histórico da sessão</summary><p id="history"></p><button id="clear">Limpar histórico</button></details>
+<script>
+"use strict";
+const root=document.getElementById("app");
+let args={},mode=null,expression=null,status=null,previous=null,memoryLabel=null,calculated=false,waiting=false,lastAck="",formFields={},rows=[],sequence=0;
+function height(){}
+function node(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e}
+function btn(label,cls,handler){const b=node("button",cls,label);b.type="button";b.addEventListener("click",handler);return b}
+function grouped(digits){return digits.replace(/\B(?=(\d{3})+(?!\d))/g,".")}
+function scalar(s,kind,negative){
+  s=s.replace(/−/g,"-").replace(/[^0-9,.-]/g,"");
+  const sign=s.startsWith("-")?"-":"";
+  s=s.replace(/[-.]/g,"");
+  let [a,...rest]=s.split(",");
+  a=a.replace(/^0+(?=\d)/,"");
+  const frac=rest.join("");
+  return sign+grouped(a|| (rest.length?"0":""))+(rest.length?","+frac:"");
+}
+function groupExpression(s){
+  s=s.replace(/[^0-9a-zA-Z.,+\-−×÷*/^()%π ]/g,"");
+  return s.replace(/(?<![A-Za-z0-9_])\d[\d.]*(?:,\d*)?(?:[eE][+-]?\d+)?/g,t=>{
+    const m=t.match(/^([\d.]+)(,\d*)?([eE][+-]?\d+)?$/);
+    if(!m)return t;
+    const a=m[1].replace(/\./g,"").replace(/^0+(?=\d)/,"");
+    return grouped(a)+(m[2]||"")+(m[3]||"");
+  }).slice(0,240)
+}
+function cursorFor(s,n){if(n<=0)return 0;let k=0;for(let i=0;i<s.length;i++){if(s[i]!==".")k++;if(k>=n)return i+1}return s.length}
+function reformat(input,format){const old=input.value,at=input.selectionStart??old.length,n=old.slice(0,at).replace(/\./g,"").length;input.value=format(old);const pos=cursorFor(input.value,n);input.setSelectionRange(pos,pos)}
+function insert(input,value,format){const a=input.selectionStart??input.value.length,b=input.selectionEnd??a;input.setRangeText(value,a,b,"end");reformat(input,format)}
+function numeric(f,initial=""){
+  const wrap=node("div","field"),label=node("label","",f.label),input=node("input");
+  input.type="text";input.inputMode=f.kind==="integer"?"numeric":"decimal";input.maxLength=50;input.autocomplete="off";input.placeholder=f.hint||"Ex.: 1.250,50";input.id="field-"+(++sequence);label.htmlFor=input.id;input.value=initial||"";wrap.append(label,input);
+  const fmt=s=>scalar(s,f.kind,f.min<0);keypad(input,f.kind);
+  return [wrap,input]
+}
+function fieldValues(){return Object.fromEntries(Object.entries(formFields).map(([key,input])=>[key,input.value]))}
+function buildForm(){
+  root.replaceChildren();formFields={};rows=[];
+  const form=node("form");form.style.display="grid";form.style.gap="14px";
+  const fields=node("div","fields");
+  for(const f of args.spec.fields){const [wrap,input]=numeric(f,(args.initial||{})[f.key]);fields.append(wrap);formFields[f.key]=input}
+  if(args.spec.abc){
+    const list=node("div");list.style.display="grid";list.style.gap="10px";
+    function add(initial={}){
+      if(rows.length>=50)return;
+      const row=node("div","abc-row"),wrap=node("div","field"),lab=node("label","","Produto"),name=node("input");
+      keypad(name,"name");name.id="name-"+(++sequence);lab.htmlFor=name.id;name.placeholder="Ex.: Produto A";name.maxLength=80;name.value=initial.name||"";wrap.append(lab,name);
+      const [qw,qty]=numeric({label:"Consumo",kind:"decimal",min:0,hint:"Ex.: 1.000"},initial.qty);
+      const [pw,price]=numeric({label:"Custo (R$)",kind:"money",min:0},initial.price);
+      const obj={name,qty,price,row};
+      const remove=btn("×","clear",()=>{if(rows.length>1){rows=rows.filter(x=>x!==obj);row.remove();height()}});
+      remove.setAttribute("aria-label","Remover produto");row.append(wrap,qw,pw,remove);list.append(row);rows.push(obj);height()
+    }
+    form.append(list,btn("+ Adicionar produto","operator",()=>add()));
+    if(Array.isArray(args.initial)&&args.initial.length)args.initial.forEach(add);else {add();add()}
+  }else form.append(fields);
+  if(!args.spec.abc)form.append(node("p","hint","Preencha todos os campos. Se uma taxa ou custo não se aplica, digite 0."));
+  if(args.spec.note)form.append(node("p","hint",args.spec.note));
+  const actions=node("div","actions"),go=node("button","primary",args.group==="convert"?"Converter":"Calcular");go.type="submit";actions.append(go,btn("Limpar","",()=>{if(args.spec.abc){rows.forEach(r=>{r.name.value=r.qty.value=r.price.value=""})}else Object.values(formFields).forEach(i=>i.value="");status.textContent="";submit("clear",{})}));form.append(actions);
+  status=node("p","status");status.setAttribute("role","status");form.append(status);
+  form.addEventListener("submit",e=>{e.preventDefault();const values=args.spec.abc?rows.map(r=>({name:r.name.value,qty:r.qty.value,price:r.price.value})):fieldValues();submit("calculate",{values})});
+  root.append(form)
+}
+function buildCalculator(){
+  root.replaceChildren();const display=node("div","display");previous=node("div","previous",args.previous||"");expression=node("input");expression.type="text";expression.readOnly=true;expression.inputMode="none";expression.autocomplete="off";expression.spellcheck=false;expression.maxLength=240;expression.setAttribute("aria-label","Expressão matemática");expression.placeholder="0";expression.value=args.expression||"";calculated=Boolean(args.calculated);display.append(previous,expression);root.append(display);
+  function press(k){
+    if(waiting)return;
+    if(["=","MC","MR","M+","M−","±"].includes(k)){submit(k,{expression:expression.value});return}
+    if(k==="AC"){expression.value="";previous.textContent="";calculated=false;status.textContent="";submit("AC",{});return}
+    
+    if(k==="⌫"){if(expression.selectionStart===expression.selectionEnd){let i=expression.selectionStart;expression.setRangeText("",Math.max(0,i-(expression.value[i-1]==="."?2:1)),i,"end")}else expression.setRangeText("",expression.selectionStart,expression.selectionEnd,"end");reformat(expression,groupExpression);calculated=false;return}
+    let v=({"√":"sqrt(","sen":"sin(","cos":"cos(","tan":"tan(","log":"log(","ln":"ln(","n!":"factorial(","abs":"abs(","x²":"^2","xʸ":"^"})[k]||k;
+    if(calculated){
+      if(!["+","−","×","÷","%","x²","xʸ"].includes(k)){expression.value="";previous.textContent=""}
+      expression.setSelectionRange(expression.value.length,expression.value.length);calculated=false
+    }
+    if(v===","){
+      const pos=expression.selectionStart;const before=expression.value.slice(0,pos);
+      if(/[,][0-9]*$/.test(before))return;
+      if(!/\d$/.test(before))v="0,";
+    }
+    insert(expression,v,groupExpression)
+  }
+  function keys(values,cls){const wrap=node("div","keys "+cls);for(const k of values){const b=btn(k,k==="="? "primary":k==="AC"?"clear":["+","−","×","÷","%","√","x²","xʸ"].includes(k)?"operator":"",()=>press(k));b.addEventListener("pointerdown",e=>e.preventDefault());wrap.append(b)}root.append(wrap)}
+  keys(["MC","MR","M+","M−"],"memory");
+  if(args.scientific){keys(["√","x²","xʸ","π","sen","cos","tan","e","log","ln","n!","abs","(",")"],"science")}
+  keys(["AC","⌫","±","÷","7","8","9","×","4","5","6","−","1","2","3","+","0",",","%","="],"");
+  memoryLabel=node("p","hint","Memória: "+(args.memory||"0"));root.append(memoryLabel);
+  root.append(node("p","hint",args.scientific?"Use os botões da calculadora. Trigonometria em graus; % significa dividir por 100.":"Use os botões da calculadora. Toque em = para calcular e AC para limpar. % significa dividir por 100."));
+  status=node("p","status");status.setAttribute("role","status");root.append(status)
+}
+const [fin,logistics,units]=[{"Desconto": {"fields": [{"key": "v", "label": "Valor inicial (R$)", "kind": "money", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "t", "label": "Desconto (%)", "kind": "decimal", "min": 0, "max": 100, "hint": "Ex.: 1.250,50"}], "note": ""}, "Acr\u00e9scimo": {"fields": [{"key": "v", "label": "Valor inicial (R$)", "kind": "money", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "t", "label": "Acr\u00e9scimo (%)", "kind": "decimal", "min": 0, "max": 100000, "hint": "Ex.: 1.250,50"}], "note": ""}, "Juros simples": {"fields": [{"key": "v", "label": "Capital inicial (R$)", "kind": "money", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "t", "label": "Taxa mensal (%)", "kind": "decimal", "min": 0, "max": 100, "hint": "Ex.: 1.250,50"}, {"key": "n", "label": "Meses", "kind": "integer", "min": 1, "max": 600, "hint": "Ex.: 1.250"}], "note": ""}, "Juros compostos": {"fields": [{"key": "v", "label": "Capital inicial (R$)", "kind": "money", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "t", "label": "Taxa mensal (%)", "kind": "decimal", "min": 0, "max": 100, "hint": "Ex.: 1.250,50"}, {"key": "n", "label": "Meses", "kind": "integer", "min": 1, "max": 600, "hint": "Ex.: 1.250"}], "note": ""}, "Parcelamento sem juros": {"fields": [{"key": "v", "label": "Valor total (R$)", "kind": "money", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "n", "label": "Parcelas", "kind": "integer", "min": 1, "max": 120, "hint": "Ex.: 1.250"}], "note": ""}, "Margem de lucro": {"fields": [{"key": "v", "label": "Custo (R$)", "kind": "money", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "p", "label": "Pre\u00e7o de venda (R$)", "kind": "money", "min": 0.01, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}], "note": ""}, "Markup": {"fields": [{"key": "v", "label": "Custo (R$)", "kind": "money", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "t", "label": "Markup sobre o custo (%)", "kind": "decimal", "min": 0, "max": 100000, "hint": "Ex.: 1.250,50"}], "note": "O markup \u00e9 aplicado sobre o custo, e n\u00e3o sobre o pre\u00e7o de venda."}, "Pre\u00e7o de venda pela margem": {"fields": [{"key": "v", "label": "Custo (R$)", "kind": "money", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "t", "label": "Margem desejada (%)", "kind": "decimal", "min": 0, "max": 99.99, "hint": "Ex.: 1.250,50"}], "note": "Modelo sem taxas adicionais: pre\u00e7o = custo \u00f7 (1 \u2212 margem)."}}, {"C\u00e1lculo de frete": {"fields": [{"key": "d", "label": "Dist\u00e2ncia (km)", "kind": "decimal", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "p", "label": "Custo por km (R$)", "kind": "money", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "x", "label": "Ped\u00e1gios e taxas (R$)", "kind": "money", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}], "note": ""}, "Volume em m\u00b3": {"fields": [{"key": "c", "label": "Comprimento (cm)", "kind": "decimal", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "l", "label": "Largura (cm)", "kind": "decimal", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "a", "label": "Altura (cm)", "kind": "decimal", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "n", "label": "Quantidade de volumes", "kind": "integer", "min": 1, "max": 1000000000000.0, "hint": "Ex.: 1.250"}], "note": ""}, "Peso cubado": {"fields": [{"key": "c", "label": "Comprimento (cm)", "kind": "decimal", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "l", "label": "Largura (cm)", "kind": "decimal", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "a", "label": "Altura (cm)", "kind": "decimal", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "n", "label": "Quantidade de volumes", "kind": "integer", "min": 1, "max": 1000000000000.0, "hint": "Ex.: 1.250"}, {"key": "f", "label": "Fator de cubagem (kg/m\u00b3)", "kind": "decimal", "min": 1, "max": 1000000000000.0, "hint": "Ex.: 300"}], "note": "Confirme o fator de cubagem com a transportadora."}, "Ocupa\u00e7\u00e3o de estoque": {"fields": [{"key": "c", "label": "Capacidade total", "kind": "integer", "min": 1, "max": 1000000000000.0, "hint": "Ex.: 1.250"}, {"key": "o", "label": "Posi\u00e7\u00f5es ocupadas", "kind": "integer", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250"}], "note": ""}, "Consumo de combust\u00edvel": {"fields": [{"key": "d", "label": "Dist\u00e2ncia (km)", "kind": "decimal", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "r", "label": "Rendimento (km/l)", "kind": "decimal", "min": 0.01, "max": 1000000000000.0, "hint": "Ex.: 10,5"}, {"key": "p", "label": "Pre\u00e7o do litro (R$)", "kind": "money", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}], "note": ""}, "Custo por unidade": {"fields": [{"key": "v", "label": "Custo total (R$)", "kind": "money", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "n", "label": "Quantidade de produtos", "kind": "integer", "min": 1, "max": 1000000000000.0, "hint": "Ex.: 1.250"}], "note": ""}, "Estoque de seguran\u00e7a": {"fields": [{"key": "dm", "label": "Demanda m\u00e1xima di\u00e1ria", "kind": "decimal", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "tm", "label": "Prazo m\u00e1ximo (dias)", "kind": "decimal", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "d", "label": "Demanda m\u00e9dia di\u00e1ria", "kind": "decimal", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "t", "label": "Prazo m\u00e9dio (dias)", "kind": "decimal", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}], "note": "M\u00e9todo simplificado: demanda m\u00e1xima \u00d7 prazo m\u00e1ximo \u2212 demanda m\u00e9dia \u00d7 prazo m\u00e9dio."}, "Ponto de pedido": {"fields": [{"key": "d", "label": "Demanda m\u00e9dia di\u00e1ria", "kind": "decimal", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "t", "label": "Prazo de reposi\u00e7\u00e3o (dias)", "kind": "decimal", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "s", "label": "Estoque de seguran\u00e7a", "kind": "integer", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250"}], "note": "Quantidade de reposi\u00e7\u00e3o: consumo durante o prazo + estoque de seguran\u00e7a."}, "Giro de estoque": {"fields": [{"key": "v", "label": "Sa\u00eddas no per\u00edodo (unidades)", "kind": "decimal", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "e", "label": "Estoque m\u00e9dio (unidades)", "kind": "decimal", "min": 1e-06, "max": 1000000000000.0, "hint": "Ex.: 1.250,50"}, {"key": "n", "label": "Dias do per\u00edodo", "kind": "integer", "min": 1, "max": 1000000000000.0, "hint": "Ex.: 1.250"}], "note": "Use sa\u00eddas e estoque m\u00e9dio na mesma unidade e no mesmo per\u00edodo."}, "Acuracidade de invent\u00e1rio": {"fields": [{"key": "c", "label": "Itens ou posi\u00e7\u00f5es conferidos", "kind": "integer", "min": 1, "max": 1000000000000.0, "hint": "Ex.: 1.250"}, {"key": "a", "label": "Itens ou posi\u00e7\u00f5es corretos", "kind": "integer", "min": 0, "max": 1000000000000.0, "hint": "Ex.: 1.250"}], "note": "Acuracidade = registros corretos \u00f7 registros conferidos."}, "Curva ABC": {"fields": [], "abc": true, "note": "Classifica\u00e7\u00e3o pelo valor de consumo. A at\u00e9 80%, B at\u00e9 95%, C restante; o item que cruza o limite permanece na classe anterior."}}, {"Peso": {"kg": 1, "g": 0.001, "mg": 1e-06, "tonelada": 1000, "libra": 0.45359237}, "Dist\u00e2ncia": {"metro": 1, "km": 1000, "cm": 0.01, "mm": 0.001, "milha": 1609.344}, "Temperatura": {"Celsius": 1, "Fahrenheit": 1, "Kelvin": 1}, "Volume": {"litro": 1, "ml": 0.001, "m\u00b3": 1000}, "Tempo": {"segundo": 1, "minuto": 60, "hora": 3600, "dia": 86400}, "\u00c1rea": {"m\u00b2": 1, "cm\u00b2": 0.0001, "km\u00b2": 1000000.0, "hectare": 10000}, "Velocidade": {"km/h": 1, "m/s": 3.6, "mph": 1.609344}}];
+function fail(msg="Confira a expressão."){throw Error(msg)}
+function check(x){if(!Number.isFinite(x))fail("Resultado indefinido ou fora do limite.");return x}
+function fmt(x){return Number(check(x).toPrecision(12)).toLocaleString("pt-BR",{maximumSignificantDigits:12})}
+function solve(raw){
+ const s=raw.replaceAll(".","").replaceAll(",",".").replaceAll("−","-").replaceAll("×","*").replaceAll("÷","/");
+ if(s.length>240)fail();
+ let i=0;
+ const take=c=>s[i]===c?(i++,true):false;
+ const funcs={sqrt:Math.sqrt,abs:Math.abs,ln:Math.log,log:Math.log10,sin:x=>Math.sin(x*Math.PI/180),cos:x=>Math.cos(x*Math.PI/180),tan:x=>{if(Math.abs(x%180)===90)fail();return Math.tan(x*Math.PI/180)},factorial:x=>{if(!Number.isInteger(x)||x<0||x>170)fail("Use um inteiro entre 0 e 170.");let r=1;while(x>1)r*=x--;return r}};
+ function atom(){
+ let x,m=s.slice(i).match(/^\d+(?:\.\d*)?/);
+ if(m){i+=m[0].length;x=+m[0]}
+ else if(take("π"))x=Math.PI;
+ else if(take("e"))x=Math.E;
+ else {const name=s.slice(i).match(/^[a-z]+/)?.[0]||"";i+=name.length;if(!take("("))fail();x=sum();if(!take(")"))fail();if(name)x=Object.hasOwn(funcs,name)?funcs[name](x):fail()}
+ while(take("%"))x/=100;
+ return check(x)}
+ function power(){if(take("-"))return -power();if(take("+"))return power();let a=atom();return take("^")?check(a**power()):a}
+ function product(){let a=power();for(;;){if(take("*"))a*=power();else if(take("/"))a/=power();else return check(a)}}
+ function sum(){let a=product();for(;;){if(take("+"))a+=product();else if(take("-"))a-=product();else return check(a)}}
+ let result=sum();if(i!==s.length)fail();return result
+}
+let mem=0,historyList=[];
+const menu=document.querySelector("#menu"),logBox=document.querySelector("#history");
+function record(line){historyList.unshift(line);historyList.length=Math.min(30,historyList.length);logBox.textContent=historyList.join("\n")}
+function submit(action,data){
+ status.textContent="";
+ try{
+ if(action==="clear")return;
+ if(action==="calculate"){const line=compute(data.values);status.textContent=line;record(menu.value+" · "+line);return}
+ if(action==="AC"||action==="MC"){if(action==="MC")mem=0}
+ else if(action==="MR"){expression.value=fmt(mem);calculated=true}
+ else{
+ const raw=expression.value||"0",n=solve(raw);
+ if(action==="M+"||action==="M−")mem=check(mem+(action==="M+"?n:-n));
+ else{const out=fmt(action==="="?n:-n);if(out.length>240)fail("Resultado muito longo.");if(action==="="){previous.textContent=raw+" =";record(raw+" = "+out)}expression.value=out;calculated=action==="="}
+ }
+ memoryLabel.textContent="Memória: "+fmt(mem);
+ expression.setSelectionRange(expression.value.length,expression.value.length)
+ }catch(e){status.textContent=e.message}
+}
+function keypad(input,kind){
+ input.readOnly=true;input.inputMode="none";
+ function open(){
+ if(input.nextElementSibling?.classList.contains("pad"))return;
+ root.querySelectorAll(".pad").forEach(el=>el.remove());
+ const pad=node("div","keys pad");input.after(pad);
+ const letters=kind==="name";
+ const labels=letters?[..."ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789","Espaço","-"]:["7","8","9","AC","4","5","6",",","1","2","3","0","±"];
+ for(const key of [...labels,"⌫","OK"]){
+ const b=btn(key,key==="OK"?"primary":"",()=>{
+ let v=input.value;status.textContent="";
+ if(key==="OK"){pad.remove();return}
+ if(key==="⌫")v=v.slice(0,-1);
+ else if(key==="AC")v="";
+ else if(key==="±")v=v.startsWith("-")?v.slice(1):"-"+v;
+ else if(key===","){if(kind==="integer"||v.includes(","))return;v+=","}
+ else v+=key==="Espaço"?" ":key;
+ if(v.length<=input.maxLength)input.value=letters?v:scalar(v,kind,true);
+ });
+ b.addEventListener("pointerdown",e=>e.preventDefault());pad.append(b)
+ }
+ }
+ input.addEventListener("click",open);input.addEventListener("focus",open)
+}
+function num(s){if(!/^-?\d[\d.]*(,\d*)?$/.test(s))fail("Preencha os campos numéricos.");return check(Number(s.replaceAll(".","").replace(",",".")))}
+const cash=x=>"R$ "+check(x).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2});
+function compute(raw){
+ const op=menu.value;
+ if(Array.isArray(raw)){
+ const items=raw.map(r=>{let q=num(r.qty),p=num(r.price);if(!r.name.trim()||q<0||p<0)fail("Confira os produtos.");return [r.name,q*p]}).sort((a,b)=>b[1]-a[1]);
+ let total=items.reduce((s,r)=>s+r[1],0),cum=0;if(!total)fail("Total deve ser positivo.");
+ return "Total "+cash(total)+"\n"+items.map(([name,v])=>{const cls=cum<80-1e-9?"A":cum<95-1e-9?"B":"C";let share=v/total*100;cum+=share;return cls+" · "+name+" · "+cash(v)+" · "+fmt(share)+"% · Acum. "+fmt(cum)+"%"}).join("\n")
+ }
+ const values={};
+ for(const f of args.spec.fields){const val=num(raw[f.key]);if(val<f.min||val>f.max||f.kind==="integer"&&!Number.isInteger(val))fail("Confira o campo "+f.label);values[f.key]=val}
+ const {v,t,n,p,c,l,a,f,o,d,r,dm,tm,s,e,x}=values;
+ if(units[op]){
+ const [from,to]=[...root.querySelectorAll("select")].map(el=>el.value);
+ let y=v*units[op][from]/units[op][to];
+ if(op==="Temperatura"){let z=from==="Celsius"?v:from==="Kelvin"?v-273.15:(v-32)*5/9;if(z< -273.150000001)fail("Abaixo do zero absoluto.");y=to==="Celsius"?z:to==="Kelvin"?z+273.15:z*9/5+32}
+ return fmt(y)+" "+to
+ }
+ const volume=c*l*a*n/1e6;
+ switch(op){
+ case "Desconto":case "Acréscimo":return "Final "+cash(v+(op==="Desconto"?-1:1)*v*t/100)+" · Variação "+cash(v*t/100);
+ case "Juros simples":case "Juros compostos":{let total=v*(op==="Juros simples"?1+t*n/100:(1+t/100)**n);return "Total "+cash(total)+" · Juros "+cash(total-v)}
+ case "Parcelamento sem juros":return cash(v/n)+" por parcela";
+ case "Margem de lucro":return cash(p-v)+" · Margem "+fmt((p-v)/p*100)+"%";
+ case "Markup":return cash(v*(1+t/100));
+ case "Preço de venda pela margem":return cash(v/(1-t/100));
+ case "Cálculo de frete":return cash(d*p+x);
+ case "Volume em m³":case "Peso cubado":return fmt(volume)+" m³"+(f?" · "+fmt(volume*f)+" kg":"");
+ case "Ocupação de estoque":return fmt(o/c*100)+"% · "+Math.abs(c-o)+(o>c?" em excesso":" livres");
+ case "Consumo de combustível":return fmt(d/r)+" litros · "+cash(d/r*p);
+ case "Custo por unidade":return cash(v/n);
+ case "Estoque de segurança":if(dm<d||tm<t)fail("Confira as máximas.");return Math.ceil(dm*tm-d*t)+" un.";
+ case "Ponto de pedido":return Math.ceil(d*t+s)+" un.";
+ case "Giro de estoque":return v?fmt(v/e)+" vezes · "+fmt(n*e/v)+" dias":"Sem saídas";
+ case "Acuracidade de inventário":if(a>c)fail("Confira a quantidade correta.");return fmt(a/c*100)+"% · Divergências "+(c-a);
+ default:fail()
+ }
+}
+const basic="Básica",science="Científica";
+for(const [title,items] of Object.entries({"Calculadora":[basic,science],"Finanças":Object.keys(fin),"Logística":Object.keys(logistics),"Conversões":Object.keys(units)})){
+ const g=node("optgroup");g.label=title;items.forEach(name=>g.append(new Option(name,name)));menu.append(g)
+}
+function render(){
+ const op=menu.value;
+ if([basic,science].includes(op)){args={scientific:op===science,expression:expression?.value||"",calculated,memory:fmt(mem)};buildCalculator();return}
+ args={group:units[op]?"convert":"form",spec:fin[op]||logistics[op]||{fields:[{key:"v",label:"Valor",kind:"decimal",min:op==="Temperatura"?-1e12:0,max:1e12}]}};
+ buildForm();
+ if(units[op]){const pair=node("div","fields");["De","Para"].forEach((label,i)=>{let wrap=node("label","field",label),sel=node("select");Object.keys(units[op]).forEach(k=>sel.append(new Option(k,k)));sel.selectedIndex=i;wrap.append(sel);pair.append(wrap)});root.prepend(pair)}
+}
+menu.onchange=render;render();
+document.querySelector("#clear").onclick=()=>{historyList=[];logBox.textContent=""};
+</script></body></html>
